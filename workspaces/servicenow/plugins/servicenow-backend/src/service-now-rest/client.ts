@@ -94,20 +94,29 @@ export class DefaultServiceNowClient implements ServiceNowClient {
       responseFields.push('u_backstage_entity_id');
     }
 
-    if (options.userEmail) {
-      const id = await this.getUserSysIdByEmail(options.userEmail);
-      queryParts.push(`caller_id=${id}^ORopened_by=${id}^ORassigned_to=${id}`);
+    if (!options.u_backstage_entity_id && !options.userEmail) {
+      throw new Error('An incident scope is required.');
+    }
+
+    let userId: string | null = null;
+    if (options.userEmail && !options.u_backstage_entity_id) {
+      userId = await this.getUserSysIdByEmail(options.userEmail);
     }
 
     if (options.state) queryParts.push(`state${options.state}`);
     if (options.priority) queryParts.push(`priority${options.priority}`);
 
-    if (options.search) {
-      const searchTerm = options.search;
-      queryParts.push(
-        `numberLIKE${searchTerm}^ORshort_descriptionLIKE${searchTerm}^ORdescriptionLIKE${searchTerm}`,
-      );
-    }
+    // Each OR branch must repeat the mandatory scope and all other filters.
+    const scopes = userId
+      ? [`caller_id=${userId}`, `opened_by=${userId}`, `assigned_to=${userId}`]
+      : [];
+    const searches = options.search
+      ? [
+          `numberLIKE${options.search}`,
+          `short_descriptionLIKE${options.search}`,
+          `descriptionLIKE${options.search}`,
+        ]
+      : [];
 
     if (options.orderBy) {
       queryParts.push(
@@ -117,7 +126,13 @@ export class DefaultServiceNowClient implements ServiceNowClient {
       );
     }
 
-    const sysparmQuery = queryParts.join('^');
+    const sysparmQuery = (scopes.length ? scopes : [''])
+      .flatMap(scope =>
+        (searches.length ? searches : ['']).map(search =>
+          [scope, ...queryParts, search].filter(Boolean).join('^'),
+        ),
+      )
+      .join('^NQ');
 
     const params = new URLSearchParams();
     if (sysparmQuery) params.append('sysparm_query', sysparmQuery);

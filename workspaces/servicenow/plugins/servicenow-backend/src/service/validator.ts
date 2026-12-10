@@ -100,14 +100,31 @@ export async function validateIncidentQueryParams(
     ...rest
   } = query;
   const validatedParams: IncidentQueryParams = { ...rest };
+  if (entityIdQuery === undefined && userEmailQuery === undefined) {
+    throw new InputError('An incident scope is required.');
+  }
   if (entityIdQuery !== undefined) {
     if (typeof entityIdQuery !== 'string' || !entityIdQuery.trim()) {
       throw new InputError('entityId must be a non-empty string.');
+    }
+    if (/[\^@]/.test(entityIdQuery)) {
+      throw new InputError('Invalid entityId.');
     }
     validatedParams.u_backstage_entity_id = entityIdQuery.trim();
   }
 
   const annotationFields = Object.keys(rest);
+  for (const [key, value] of Object.entries(rest)) {
+    if (
+      key === 'u_backstage_entity_id' ||
+      !/^[a-z][a-z0-9_]*$/.test(key) ||
+      typeof value !== 'string' ||
+      !value.trim() ||
+      /[\^@]/.test(value)
+    ) {
+      throw new InputError('Invalid incident annotation filter.');
+    }
+  }
   if (validatedParams.u_backstage_entity_id) {
     annotationFields.push('u_backstage_entity_id');
   }
@@ -126,7 +143,7 @@ export async function validateIncidentQueryParams(
       throw new InputError('userEmail must be a non-empty string.');
     }
     // Basic email format validation
-    if (!/.+@.+\..+/.test(userEmailQuery)) {
+    if (!/.+@.+\..+/.test(userEmailQuery) || /[\^]/.test(userEmailQuery)) {
       throw new InputError('userEmail must be a valid email address.');
     }
     validatedParams.userEmail = userEmailQuery.trim();
@@ -185,6 +202,9 @@ export async function validateIncidentQueryParams(
   if (searchQuery !== undefined) {
     if (typeof searchQuery !== 'string') {
       throw new InputError(`search must be a string.`);
+    }
+    if (/[\^@]/.test(searchQuery)) {
+      throw new InputError('Invalid search value.');
     }
     validatedParams.search = searchQuery;
   }

@@ -80,6 +80,12 @@ describe('DefaultServiceNowClient', () => {
     expect(sysparmQuery).toContain(
       'u_backstage_entity_id=component:default/my-service',
     );
+    expect(sysparmQuery.split('^NQ')).toHaveLength(3);
+    for (const branch of sysparmQuery.split('^NQ')) {
+      expect(branch).toContain(
+        'u_backstage_entity_id=component:default/my-service',
+      );
+    }
     expect(sysparmQuery).toContain('numberLIKEoutage');
     expect(sysparmQuery).toContain('ORDERBYDESCnumber');
     expect(params.get('sysparm_limit')).toBe('25');
@@ -114,7 +120,7 @@ describe('DefaultServiceNowClient', () => {
     const sysparmQuery =
       parseIncidentParams(lastIncidentRequestUrl()).get('sysparm_query') ?? '';
     expect(sysparmQuery).toContain(
-      'caller_id=user-sys-id-1^ORopened_by=user-sys-id-1^ORassigned_to=user-sys-id-1',
+      'caller_id=user-sys-id-1^NQopened_by=user-sys-id-1^NQassigned_to=user-sys-id-1',
     );
   });
 
@@ -125,6 +131,7 @@ describe('DefaultServiceNowClient', () => {
     });
 
     await client.fetchIncidents({
+      u_backstage_entity_id: 'component:default/my-service',
       state: 'IN1,2',
       priority: 'IN3',
     });
@@ -142,6 +149,7 @@ describe('DefaultServiceNowClient', () => {
     });
 
     await client.fetchIncidents({
+      u_backstage_entity_id: 'component:default/my-service',
       u_custom_field: 'custom-value',
     });
 
@@ -170,7 +178,10 @@ describe('DefaultServiceNowClient', () => {
       headers: { 'x-total-count': '42' },
     });
 
-    const result = await client.fetchIncidents({ limit: 10 });
+    const result = await client.fetchIncidents({
+      u_backstage_entity_id: 'component:default/my-service',
+      limit: 10,
+    });
 
     expect(result.totalCount).toBe(42);
     expect(result.items).toHaveLength(1);
@@ -199,8 +210,11 @@ describe('DefaultServiceNowClient', () => {
   it('wraps axios failures when fetching incidents', async () => {
     mockGet.mockRejectedValue(new Error('network down'));
 
-    await expect(client.fetchIncidents({ limit: 1 })).rejects.toThrow(
-      'Failed to fetch incidents: network down',
-    );
+    await expect(
+      client.fetchIncidents({
+        u_backstage_entity_id: 'component:default/my-service',
+        limit: 1,
+      }),
+    ).rejects.toThrow('Failed to fetch incidents: network down');
   });
 });

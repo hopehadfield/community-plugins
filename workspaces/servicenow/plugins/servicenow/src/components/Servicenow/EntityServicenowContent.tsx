@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useState, MouseEvent, ChangeEvent, useMemo } from 'react';
+import { useEffect, useState, MouseEvent, ChangeEvent } from 'react';
 import { identityApiRef, useApi } from '@backstage/frontend-plugin-api';
 
 import {
@@ -33,7 +33,9 @@ import TablePagination from '@mui/material/TablePagination';
 import {
   Order,
   SortingOrderEnum,
+  ServiceAnnotationFieldName,
 } from '@backstage-community/plugin-servicenow-common';
+import { stringifyEntityRef } from '@backstage/catalog-model';
 
 import { IncidentsFilter } from './IncidentsFilter';
 import { useIncidentsListColumns } from './IncidentsListColumns';
@@ -49,7 +51,6 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { useQueryState } from '../../hooks/useQueryState';
 import { useQueryArrayState } from '../../hooks/useQueryArrayState';
 import { serviceNowApiRef } from '../../api/ServiceNowBackendClient';
-import useUserEmail from '../../hooks/useUserEmail';
 import { useUpdateQueryParams } from '../../hooks/useQueryHelpers';
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -82,26 +83,10 @@ export const EntityServicenowContent = () => {
   const [error, setError] = useState<string | null>(null);
   const updateQueryParams = useUpdateQueryParams();
 
-  const servicenowAnnotations = useMemo(() => {
-    const annotations = entity.metadata.annotations;
-    const snAnnotations: Record<string, string> = {};
-    if (annotations) {
-      for (const [key, value] of Object.entries(annotations)) {
-        if (key.startsWith('servicenow.com/entity-id')) {
-          snAnnotations.entityId = value;
-          continue;
-        }
-        if (key.startsWith('servicenow.com/')) {
-          const field = key.substring('servicenow.com/'.length);
-          snAnnotations[field] = value;
-        }
-      }
-    }
-    return snAnnotations;
-  }, [entity.metadata.annotations]);
-
-  const kind = entity.kind.toLocaleLowerCase('en-US');
-  const userEmail = useUserEmail(kind);
+  const hasEntityScope = Boolean(
+    entity.metadata.annotations?.[ServiceAnnotationFieldName],
+  );
+  const isUserPage = entity.kind.toLocaleLowerCase('en-US') === 'user';
 
   const identityApi = useApi(identityApiRef);
 
@@ -125,7 +110,7 @@ export const EntityServicenowContent = () => {
       setLoading(true);
       setError(null);
 
-      if (!userEmail && Object.keys(servicenowAnnotations).length === 0) {
+      if (!hasEntityScope && !isUserPage) {
         setIncidentsData([]);
         setLoading(false);
         return;
@@ -140,8 +125,7 @@ export const EntityServicenowContent = () => {
           search: search,
           priority: priority ?? undefined,
           state: state ?? undefined,
-          userEmail,
-          ...servicenowAnnotations,
+          entityRef: hasEntityScope ? stringifyEntityRef(entity) : undefined,
         });
 
         const { incidents, totalCount } = await serviceNowApi.getIncidents(
@@ -165,10 +149,11 @@ export const EntityServicenowContent = () => {
     orderBy,
     search,
     serviceNowApi,
-    servicenowAnnotations,
+    entity,
+    hasEntityScope,
+    isUserPage,
     priority,
     state,
-    userEmail,
   ]);
 
   const handleRowsPerPageChange = (event: ChangeEvent<HTMLInputElement>) => {

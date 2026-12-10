@@ -14,11 +14,11 @@ Returns the health status of the plugin.
 
 ### GET /incidents
 
-Fetches a list of incidents from ServiceNow. This endpoint requires user authentication. The user's email from their Backstage profile is used to query incidents.
+Fetches incidents for the authenticated user's catalog email, or for an authorized catalog entity. The backend reads ServiceNow annotation values from the catalog; callers cannot supply an email, ServiceNow entity ID, or incident annotation filters.
 
 - **Request:** `GET /incidents`
 - **Query Parameters:**
-  - `entityId` (string, **required**): The entity ID to fetch incidents for.
+  - `entityRef` (string, optional): A Backstage catalog entity reference (for example, `component:default/my-service`). The authenticated user must own the entity (directly or through an ownership group), or be that user entity. The entity must have a `servicenow.com/entity-id` annotation. When omitted, incidents are scoped to the authenticated user's catalog email.
   - `limit` (number, optional): The maximum number of incidents to return.
   - `offset` (number, optional): The number of incidents to skip.
   - `order` (`asc` | `desc`, optional): The order to sort the incidents.
@@ -30,5 +30,5 @@ Fetches a list of incidents from ServiceNow. This endpoint requires user authent
   - `200 OK`: A JSON array of incidents.
   - `400 Bad Request`: If there's an issue with the query parameters.
   - `401 Unauthorized`: If the request is not authenticated.
-  - `404 Not Found`: If the user's entity or email cannot be found in the catalog.
+  - `403 Forbidden`: If the caller does not own the requested entity or has no catalog email for a personal incident query.
   - `500 Internal Server Error`: For any other failures during the process.

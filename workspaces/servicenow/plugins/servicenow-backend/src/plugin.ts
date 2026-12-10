@@ -20,6 +20,7 @@ import {
 import { createRouter } from './service';
 import { readServiceNowConfig } from './config';
 import { ServiceNowConfig } from '../config';
+import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 
 /**
  * servicenowPlugin backend plugin
@@ -35,8 +36,10 @@ export const servicenowPlugin = createBackendPlugin({
         config: coreServices.rootConfig,
         httpRouter: coreServices.httpRouter,
         httpAuth: coreServices.httpAuth,
+        catalog: catalogServiceRef,
+        userInfo: coreServices.userInfo,
       },
-      async init({ logger, config, httpRouter, httpAuth }) {
+      async init({ logger, config, httpRouter, httpAuth, catalog, userInfo }) {
         const servicenowConfig: ServiceNowConfig | undefined =
           readServiceNowConfig(config);
 
@@ -52,6 +55,8 @@ export const servicenowPlugin = createBackendPlugin({
             logger,
             servicenowConfig,
             httpAuth,
+            catalog,
+            userInfo,
           }),
         );
       },

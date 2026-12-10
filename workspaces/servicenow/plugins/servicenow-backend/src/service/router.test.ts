@@ -26,6 +26,8 @@ import request from 'supertest';
 import { mockErrorHandler, mockServices } from '@backstage/backend-test-utils';
 import { ServiceNowConfig } from '../../config';
 import { createRouter } from './router';
+import { CatalogService } from '@backstage/plugin-catalog-node';
+import { UserInfoService } from '@backstage/backend-plugin-api';
 
 const mockFetchIncidents = jest.fn();
 const mockFieldExists = jest.fn();
@@ -50,6 +52,7 @@ describe('createRouter', () => {
   let app: express.Express;
   let mockHttpAuthService: jest.Mocked<HttpAuthService>;
   let mockServiceNowConfig: ServiceNowConfig;
+  let mockCatalog: jest.Mocked<Pick<CatalogService, 'getEntityByRef'>>;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -67,7 +70,25 @@ describe('createRouter', () => {
       },
     };
 
+    mockCatalog = {
+      getEntityByRef: jest.fn().mockImplementation(async (ref: string) => ({
+        kind: 'User',
+        metadata: {
+          namespace: 'default',
+          name: ref.split('/').pop(),
+          annotations: { 'servicenow.com/entity-id': 'service-id-123' },
+        },
+        spec: { profile: { email: 'test.user@example.com' } },
+      })),
+    };
+    const userInfo = {
+      getUserInfo: jest.fn().mockResolvedValue({
+        ownershipEntityRefs: ['user:default/test.user'],
+      }),
+    } as unknown as UserInfoService;
     const router = await createRouter({
+      catalog: mockCatalog as unknown as CatalogService,
+      userInfo,
       logger: mockServices.logger.mock(),
       servicenowConfig: mockServiceNowConfig,
       httpAuth: mockHttpAuthService,
@@ -126,7 +147,7 @@ describe('createRouter', () => {
       });
 
       const response = await request(app)
-        .get('/incidents?entityId=user:default/test.user')
+        .get('/incidents?entityRef=user:default/test.user')
         .set('Authorization', mockAuthHeader);
 
       expect(response.status).toBe(200);
@@ -153,12 +174,12 @@ describe('createRouter', () => {
       );
       expect(mockFetchIncidents).toHaveBeenCalledWith(
         expect.objectContaining({
-          u_backstage_entity_id: 'user:default/test.user',
+          u_backstage_entity_id: 'service-id-123',
         }),
       );
     });
 
-    it('should successfully retrieve incidents when no entityId or userEmail is provided', async () => {
+    it('should derive the current user email when no entityRef is provided', async () => {
       mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
       mockFetchIncidents.mockResolvedValue({
         items: [],
@@ -174,7 +195,107 @@ describe('createRouter', () => {
         items: [],
         totalCount: 0,
       });
-      expect(mockFetchIncidents).toHaveBeenCalledWith(expect.any(Object));
+      expect(mockFetchIncidents).toHaveBeenCalledWith(
+        expect.objectContaining({ userEmail: 'test.user@example.com' }),
+      );
+    });
+
+    it('should allow incidents for an entity owned by the caller', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+      mockCatalog.getEntityByRef.mockResolvedValueOnce({
+        apiVersion: 'backstage.io/v1alpha1',
+        kind: 'Component',
+        metadata: {
+          name: 'owned',
+          namespace: 'default',
+          annotations: {
+            'servicenow.com/entity-id': 'service-sys-id',
+            'servicenow.com/business_service': 'production',
+          },
+        },
+        relations: [{ type: 'ownedBy', targetRef: 'user:default/test.user' }],
+      });
+      mockFetchIncidents.mockResolvedValue({ items: [], totalCount: 0 });
+
+      const response = await request(app)
+        .get('/incidents?entityRef=component:default/owned')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(200);
+      expect(mockFetchIncidents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          u_backstage_entity_id: 'service-sys-id',
+          business_service: 'production',
+        }),
+      );
+    });
+
+    it('should reject an owned entity without a ServiceNow ID', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+      mockCatalog.getEntityByRef.mockResolvedValueOnce({
+        apiVersion: 'backstage.io/v1alpha1',
+        kind: 'Component',
+        metadata: { name: 'missing', namespace: 'default' },
+        relations: [{ type: 'ownedBy', targetRef: 'user:default/test.user' }],
+      });
+
+      const response = await request(app)
+        .get('/incidents?entityRef=component:default/missing')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(400);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
+    });
+
+    it('should reject an entity the caller does not own', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+      mockCatalog.getEntityByRef.mockResolvedValueOnce({
+        apiVersion: 'backstage.io/v1alpha1',
+        kind: 'Component',
+        metadata: { name: 'private', namespace: 'default' },
+      });
+
+      const response = await request(app)
+        .get('/incidents?entityRef=component:default/private')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(403);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
+    });
+
+    it('should fail closed if the current user has no catalog email', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+      mockCatalog.getEntityByRef.mockResolvedValueOnce(undefined);
+
+      const response = await request(app)
+        .get('/incidents')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(403);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
+    });
+
+    it('should reject a caller-supplied ServiceNow entity ID', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+
+      const response = await request(app)
+        .get('/incidents?entityId=other-service')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(400);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
+    });
+
+    it('should reject a caller-supplied email', async () => {
+      mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
+      mockFetchIncidents.mockResolvedValue({ items: [], totalCount: 0 });
+
+      const response = await request(app)
+        .get('/incidents?userEmail=ceo@example.com')
+        .set('Authorization', mockAuthHeader);
+
+      expect(response.status).toBe(400);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
     });
 
     it('should return 401 if authorization is missing', async () => {
@@ -183,7 +304,7 @@ describe('createRouter', () => {
       );
 
       const response = await request(app).get(
-        '/incidents?entityId=user:default/test.user',
+        '/incidents?entityRef=user:default/test.user',
       );
 
       expect(response.status).toBe(401);
@@ -195,7 +316,7 @@ describe('createRouter', () => {
       mockFetchIncidents.mockRejectedValue(new Error('ServiceNow is down'));
 
       const response = await request(app)
-        .get('/incidents?entityId=user:default/test.user')
+        .get('/incidents?entityRef=user:default/test.user')
         .set('Authorization', mockAuthHeader);
 
       expect(response.status).toBe(500);
@@ -204,7 +325,7 @@ describe('createRouter', () => {
       );
     });
 
-    it('should successfully retrieve incidents when both userEmail and entityId are provided', async () => {
+    it('should reject caller-provided ServiceNow annotation filters', async () => {
       mockHttpAuthService.credentials.mockResolvedValue(mockCredentials);
       mockFetchIncidents.mockResolvedValue({
         items: mockIncidentsData,
@@ -213,21 +334,12 @@ describe('createRouter', () => {
 
       const response = await request(app)
         .get(
-          '/incidents?userEmail=test.user@example.com&entityId=user:default/test.user',
+          '/incidents?entityRef=user:default/test.user&u_backstage_entity_id=other-service',
         )
         .set('Authorization', mockAuthHeader);
 
-      expect(response.status).toBe(200);
-      expect(response.body).toEqual({
-        items: mockIncidentsData,
-        totalCount: mockIncidentsData.length,
-      });
-      expect(mockFetchIncidents).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userEmail: 'test.user@example.com',
-          u_backstage_entity_id: 'user:default/test.user',
-        }),
-      );
+      expect(response.status).toBe(400);
+      expect(mockFetchIncidents).not.toHaveBeenCalled();
     });
   });
 });

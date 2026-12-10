@@ -122,6 +122,11 @@ describe('ServicenowContent', () => {
     });
 
     expect(mockServiceNowApi.getIncidents).toHaveBeenCalledTimes(1);
+    const query = mockServiceNowApi.getIncidents.mock
+      .calls[0][0] as URLSearchParams;
+    expect(query.get('entityRef')).toBe('component:default/mock-component');
+    expect(query.has('entityId')).toBe(false);
+    expect(query.has('userEmail')).toBe(false);
 
     expect(
       await screen.findByText(mockRefinedIncidentData[0].number),

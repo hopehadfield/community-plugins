@@ -17,7 +17,7 @@
 import { IncidentTableField } from '../types';
 
 export function buildIncidentQueryParams({
-  userEmail,
+  entityRef,
   limit,
   offset,
   order,
@@ -25,7 +25,6 @@ export function buildIncidentQueryParams({
   search,
   priority,
   state,
-  ...annotations
 }: {
   limit: number;
   offset: number;
@@ -34,8 +33,7 @@ export function buildIncidentQueryParams({
   search?: string;
   priority?: string[];
   state?: string[];
-  userEmail?: string;
-  [key: string]: any;
+  entityRef?: string;
 }) {
   const params: Record<string, string> = {
     order,
@@ -56,14 +54,8 @@ export function buildIncidentQueryParams({
     params.search = search;
   }
 
-  if (userEmail) {
-    params.userEmail = userEmail;
-  }
-
-  for (const key in annotations) {
-    if (key in annotations) {
-      params[key] = annotations[key];
-    }
+  if (entityRef) {
+    params.entityRef = entityRef;
   }
 
   return new URLSearchParams(params);

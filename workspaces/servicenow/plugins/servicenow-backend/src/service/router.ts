@@ -13,7 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { InputError } from '@backstage/errors';
+import { InputError, NotAllowedError } from '@backstage/errors';
+import { UserInfoService } from '@backstage/backend-plugin-api';
+import { CatalogService } from '@backstage/plugin-catalog-node';
+import { stringifyEntityRef } from '@backstage/catalog-model';
 import { validateIncidentQueryParams } from './validator';
 import { HttpAuthService, LoggerService } from '@backstage/backend-plugin-api';
 import express from 'express';
@@ -27,12 +30,14 @@ export interface RouterOptions {
   logger: LoggerService;
   servicenowConfig: ServiceNowConfig;
   httpAuth: HttpAuthService;
+  catalog: CatalogService;
+  userInfo: UserInfoService;
 }
 
 export async function createRouter(
   options: RouterOptions,
 ): Promise<express.Router> {
-  const { logger, servicenowConfig, httpAuth } = options;
+  const { logger, servicenowConfig, httpAuth, catalog, userInfo } = options;
 
   logger.info(
     `Creating router for ServiceNow with instance URL: ${servicenowConfig.servicenow?.instanceUrl}`,
@@ -56,12 +61,89 @@ export async function createRouter(
   });
 
   router.get('/incidents', async (req, res) => {
-    await httpAuth.credentials(req, {
+    const credentials = await httpAuth.credentials(req, {
       allow: ['user'],
     });
 
+    // Only display controls come from the request. Identity and ServiceNow
+    // annotation values must come from the authenticated catalog context.
+    const { entityRef, ...filters } = req.query;
+    const allowedFilters = new Set([
+      'state',
+      'priority',
+      'search',
+      'limit',
+      'offset',
+      'order',
+      'orderBy',
+    ]);
+    if (Object.keys(filters).some(key => !allowedFilters.has(key))) {
+      throw new InputError('Unsupported incident query parameter.');
+    }
+
+    const userRef = credentials.principal.userEntityRef;
+    let scope: Record<string, string>;
+    if (entityRef !== undefined) {
+      if (typeof entityRef !== 'string' || !entityRef.trim()) {
+        throw new InputError('entityRef must be a non-empty string.');
+      }
+      const entity = await catalog.getEntityByRef(entityRef, { credentials });
+      const { ownershipEntityRefs } = await userInfo.getUserInfo(credentials);
+      if (
+        !entity ||
+        (stringifyEntityRef(entity) !== userRef &&
+          !entity.relations?.some(
+            relation =>
+              relation.type === 'ownedBy' &&
+              ownershipEntityRefs.includes(relation.targetRef),
+          ))
+      ) {
+        throw new NotAllowedError(
+          'Not authorized to view incidents for this entity.',
+        );
+      }
+      const annotations = entity.metadata.annotations ?? {};
+      const entityId = annotations['servicenow.com/entity-id'];
+      if (!entityId) {
+        throw new InputError('The catalog entity has no ServiceNow entity ID.');
+      }
+      scope = { entityId };
+      for (const [name, value] of Object.entries(annotations)) {
+        if (
+          name.startsWith('servicenow.com/') &&
+          name !== 'servicenow.com/entity-id'
+        ) {
+          const field = name.slice('servicenow.com/'.length);
+          if (
+            !/^[a-z][a-z0-9_]*$/.test(field) ||
+            allowedFilters.has(field) ||
+            [
+              'entityId',
+              'entityRef',
+              'userEmail',
+              'u_backstage_entity_id',
+            ].includes(field)
+          ) {
+            throw new InputError(
+              'Invalid ServiceNow catalog annotation field.',
+            );
+          }
+          scope[field] = value;
+        }
+      }
+    } else {
+      const user = await catalog.getEntityByRef(userRef, { credentials });
+      const email =
+        user?.spec?.profile && (user.spec.profile as { email?: unknown }).email;
+      if (typeof email !== 'string' || !email.trim()) {
+        throw new NotAllowedError(
+          'No email is configured for the current user.',
+        );
+      }
+      scope = { userEmail: email };
+    }
     const validatedParams = await validateIncidentQueryParams(
-      req.query,
+      { ...filters, ...scope },
       schemaChecker,
     );
 

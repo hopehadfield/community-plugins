@@ -23,6 +23,23 @@ const mockSchemaChecker: ServiceNowSchemaChecker = {
 } as unknown as ServiceNowSchemaChecker;
 
 describe('validateIncidentQueryParams', () => {
+  it('rejects an unscoped incident query', async () => {
+    await expect(
+      validateIncidentQueryParams({}, mockSchemaChecker),
+    ).rejects.toThrow('An incident scope is required.');
+  });
+
+  it('rejects encoded-query operators in incident filters', async () => {
+    await expect(
+      validateIncidentQueryParams(
+        {
+          entityId: 'component:default/test',
+          search: 'test^NQsys_idISNOTEMPTY',
+        },
+        mockSchemaChecker,
+      ),
+    ).rejects.toThrow('Invalid search value.');
+  });
   it('should validate with userEmail only', async () => {
     const query = { userEmail: 'test@example.com' } as ParsedQs;
     expect(await validateIncidentQueryParams(query, mockSchemaChecker)).toEqual(
